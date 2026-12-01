@@ -1,7 +1,7 @@
 #!/bin/sh
 
 mkdir -p /run/conf
-cp /etc/dnsmasq.conf /etc/dnscrypt-proxy/dnscrypt-proxy.toml /run/conf
+cp /etc/dnscrypt-proxy/dnscrypt-proxy.toml /run/conf
 
 for _ARG in "$@"; do
   case "$_ARG" in
@@ -20,7 +20,8 @@ for _ARG in "$@"; do
            {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
     cachesize=*)
-      awk -v size="${ARG#*=}" '/^cache-size/{ $0 = "cache-size=" size }{print}' /run/conf/dnsmasq.conf >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnsmasq.conf
+      awk -v size="${ARG#*=}" '/^cache_size[[:space:]]*=/{ $0 = "cache_size = " size }
+                               {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
     server=*)
       echo $ARG >>/run/conf/dnsmasq.conf
