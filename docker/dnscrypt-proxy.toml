@@ -21,7 +21,6 @@ use_syslog = false
 require_nolog = true
 require_dnssec = true
 require_nofilter = true
-ignore_system_dns = true
 
 ignore_system_dns = true
 bootstrap_resolvers = ['9.9.9.9:53', '8.8.8.8:53']
