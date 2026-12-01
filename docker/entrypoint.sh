@@ -15,7 +15,9 @@ for _ARG in "$@"; do
       awk -v doh="${ARG#*=}" '/server_names =/{print "server_names = [\x27" doh "\x27]";next}{print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
     nocache)
-      awk '/^cache-size/{ print "no-negcache\ncache-size=0";next }{print}' /run/conf/dnsmasq.conf >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnsmasq.conf
+      awk '/^cache[[:space:]]*=/{print "cache = false";next}
+           /^cache_size[[:space:]]*=/{print "cache_size = 0";next}
+           {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
     cachesize=*)
       awk -v size="${ARG#*=}" '/^cache-size/{ $0 = "cache-size=" size }{print}' /run/conf/dnsmasq.conf >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnsmasq.conf
