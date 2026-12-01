@@ -9,34 +9,57 @@ WORKDIR /tmp
 
 RUN  apt update && apt -y upgrade && \
      rm -rf /var/cache/apt/archives/*.deb && \
-     apt install -y dnscrypt-proxy dnsmasq ca-certificates openssl && \
-     mkdir -p /scratch /scratch/var/cache/dnscrypt-proxy /scratch/var/log/dnscrypt-proxy /scratch/var/lib/dpkg && \
-     chown nobody /scratch/var/cache/dnscrypt-proxy /scratch/var/log/dnscrypt-proxy && \
-     apt download dnsmasq-base libidn2-0 libnetfilter-conntrack3 libnettle8t64 libdbus-1-3 \
-     libhogweed6t64 libgmp10 libnftables1 libsystemd0 libunistring5 libnfnetlink0 \
-     libmnl0 libxtables12 libjansson4 libcap2 libnftnl11 dns-root-data && \
-     apt download openssl ca-certificates libssl3t64 libcrypt1 liblzma5 libmd0 libzstd1 libbz2-1.0 zlib1g && \
-     apt download libpcre2-8-0 libselinux1 libacl1 libattr1 libc6 base-files netbase dash coreutils \
-     debianutils dpkg perl-base perl-modules-5.40 perl sed mawk && \
+     apt install -y dnscrypt-proxy ca-certificates openssl && \
+     mkdir -p /scratch \
+              /scratch/var/lib/dpkg \
+              /scratch/etc/ssl/certs \
+              /scratch/var/log/dnscrypt-proxy \
+              /scratch/var/cache/dnscrypt-proxy && \
+     apt download libc6 libacl1 libattr1 libcap2 libgmp10 libssl3t64 libsystemd0 \
+                  libpcre2-8-0 libselinux1 liblzma5 libmd0 libzstd1 libbz2-1.0 zlib1g && \
+     apt download base-files netbase dash coreutils dpkg mawk && \
      apt download dnscrypt-proxy && \
-     ls /tmp/*.deb|xargs -I{} dpkg -x {} /scratch && \
-     ls /tmp/*.deb|xargs -I{} dpkg-deb -f {} >>/scratch/var/lib/dpkg/status && \
-     sed -i 's/Package/\nPackage/g' /scratch/var/lib/dpkg/status && \
-     sed -i 's/Description/Status: install ok installed\nDescription/g' /scratch/var/lib/dpkg/status && \
-     sed -i 1d /scratch/var/lib/dpkg/status && \
-     find /tmp -name \*.deb |sed 's/%/:/'| sed 's|/tmp/||' | awk -F_ '{print $1,$2}' >/scratch/var/lib/dpkg/list.txt && \
+     for package in /tmp/*.deb; do \
+         dpkg -x "$package" /scratch || exit 1; \
+     done && \
+     for package in /tmp/*.deb; do \
+         dpkg-deb -f "$package" | \
+              awk '/^Package:/{print;print "Status: install ok installed";next}{print}'; \
+         printf '\n'; \
+     done >/scratch/var/lib/dpkg/status && \
+     for package in /tmp/*.deb; do \
+         dpkg-deb -f "$package" Package Version | \
+              awk '/^Package:/{package=$2}/^Version:/{print package,$2}'; \
+     done | sort >/scratch/var/lib/dpkg/list.txt && \
+     update-ca-certificates && \
+     cp /etc/passwd /etc/group /scratch/etc/ && \
+     cp /etc/ca-certificates.conf /scratch/etc/ && \
+     cp /etc/ssl/certs/ca-certificates.crt /scratch/etc/ssl/certs/ && \
      printf "%s\n" '/bin/sh' '/bin/dash' '/usr/bin/sh' '/usr/bin/dash' >/scratch/etc/shells && \
-     rm -fr /scratch/usr/share/doc /scratch/usr/share/man /scratch/usr/share/locale \
-     /scratch/usr/share/info /scratch/usr/share/common-licenses && \
-     tar cvf - /etc/ca-certificates.conf /etc/passwd /etc/group /etc/shadow /etc/gshadow \
-        | (cd /scratch; tar xvfp -)
+     chown nobody:nogroup /scratch/var/cache/dnscrypt-proxy \
+                          /scratch/var/log/dnscrypt-proxy && \
+     rm -fr /scratch/usr/share/doc \
+            /scratch/usr/share/man \
+            /scratch/usr/share/locale \
+            /scratch/usr/share/info \
+            /scratch/usr/share/common-licenses
 
+## test
+RUN  chroot /scratch /bin/sh -c ' \
+       dnscrypt-proxy -version && \
+       dpkg --version && \
+       dpkg-query -W && \
+       mawk -W version && \
+       mkdir --version && \
+       cp --version && \
+       mv --version && \
+       ln --version && \
+       cat --version'
 #----------------------------------------------------------------------------------------------------
 FROM scratch
 COPY --from=base /scratch /
+COPY --chmod=644 dnscrypt-proxy.toml /etc/dnscrypt-proxy/dnscrypt-proxy.toml
 COPY entrypoint.sh /
-COPY dnscrypt-proxy.toml /etc/dnscrypt-proxy/dnscrypt-proxy.toml
-COPY dnsmasq.conf /etc/dnsmasq.conf
 
 ARG TARGETPLATFORM
 ARG TARGETARCH
@@ -47,7 +70,7 @@ ARG GIT_COMMIT
 
 LABEL org.opencontainers.image.supported.architectures="amd64,arm64,ppc64le,riscv64,s390x" \
       org.opencontainers.image.documentation="https://github.com/edelux/dns-proxy#readme" \
-      org.opencontainers.image.title="Lightweight DNS proxy with dnsmasq and DNSCrypt" \
+      org.opencontainers.image.title="Lightweight DNS proxy with DNSCrypt" \
       org.opencontainers.image.url="https://github.com/edelux/dns-proxy" \
       org.opencontainers.image.platform="${TARGETOS}/${TARGETARCH}" \
       org.opencontainers.image.authors="Ernie D'lux (edelux) EDH" \
@@ -56,11 +79,7 @@ LABEL org.opencontainers.image.supported.architectures="amd64,arm64,ppc64le,risc
       org.opencontainers.image.vendor="edelux" \
       org.opencontainers.image.licenses="MIT"
 
-RUN  ln -sf /usr/bin/mawk /usr/bin/awk && \
-     ln -sf /usr/bin/mawk /usr/bin/nawk && \
-     chmod 644 /etc/dnsmasq.conf /etc/dnscrypt-proxy/dnscrypt-proxy.toml && \
-     update-ca-trust extract >/dev/null 2>&1 || update-ca-certificates >/dev/null 2>&1
-
+EXPOSE 5300/udp 5300/tcp
 ENTRYPOINT ["sh", "/entrypoint.sh"]
 CMD []
 #----------------------------------------------------------------------------------------------------
