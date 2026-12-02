@@ -12,16 +12,38 @@ for _ARG in "$@"; do
 
   case "$ARG" in
     doh-server=*)
-      mawk -v doh="${ARG#*=}" '/server_names =/{print "server_names = [\x27" doh "\x27]";next}{print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
+      mawk -v doh="${ARG#*=}" \
+           '/server_names =/{print "server_names = [\x27" doh "\x27]";next}
+            {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
+      ;;
+    loglevel=*)
+      LEVEL=$(mawk -v level="${ARG#*=}" 'BEGIN {
+        level = toupper(level)
+        if      (level == "DEBUG")    print 0
+        else if (level == "INFO")     print 1
+        else if (level == "NOTICE")   print 2
+        else if (level == "WARNING")  print 3
+        else if (level == "ERROR")    print 4
+        else if (level == "CRITICAL") print 5
+        else if (level == "FATAL")    print 6
+        else if (level == "QUIET")    print 7
+        else if (level ~ /^[0-9]+$/)  print (level > 6 ? 7 : level + 0)
+        else exit 1
+      }') || { printf "Invalid log level: %s\n" "${ARG#*=}" >&2; exit 1; }
+
+      mawk -v level="$LEVEL" \
+           '/^log_level[[:space:]]*=/{ $0 = "log_level = " level }
+            {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
     nocache)
       mawk '/^cache[[:space:]]*=/{print "cache = false";next}
-           /^cache_size[[:space:]]*=/{print "cache_size = 0";next}
-           {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
+            /^cache_size[[:space:]]*=/{print "cache_size = 0";next}
+            {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
     cachesize=*)
-      mawk -v size="${ARG#*=}" '/^cache_size[[:space:]]*=/{ $0 = "cache_size = " size }
-                               {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
+      mawk -v size="${ARG#*=}" \
+           '/^cache_size[[:space:]]*=/{ $0 = "cache_size = " size }
+            {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
     server=*)
       echo $ARG >>/run/conf/dnsmasq.conf
@@ -35,4 +57,5 @@ for _ARG in "$@"; do
   esac
 done
 
+[ "${LEVEL:-2}" -gt 6 ] && exec >/dev/null 2>&1
 exec dnscrypt-proxy -config /run/conf/dnscrypt-proxy.toml
