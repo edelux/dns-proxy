@@ -1,6 +1,7 @@
 #!/bin/sh
 
 mkdir -p /run/conf
+:>/run/conf/forwarding-rules.txt
 cp /etc/dnscrypt-proxy/dnscrypt-proxy.toml /run/conf
 
 for _ARG in "$@"; do
@@ -57,15 +58,45 @@ for _ARG in "$@"; do
             {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
     anonymized)
-      mawk '/^\[sources\]/{print "[anonymized_dns]";print "routes = [";print "  { server_name='\''*'\'', via=['\''anon-relay-ams'\'', '\''anon-relay-par'\'', '\''anon-cs-md'\'', '\''anon-cs-fi'\'', '\''anon-cs-nl'\'', '\''anon-cs-pt'\'', '\''anon-ibksturm'\'', '\''anon-kama'\''] }";print "]\n";print "[sources]";next}{ print }' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
+      mawk -v relays="${RELAYS:-}" \
+           '/^server_names[[:space:]]*=/ {$0 = "server_names = [\x27cs-fl\x27, \x27cs-ga\x27, \x27cs-nyc\x27, \x27dnscrypt.ca-ipv4\x27, \x27scaleway-fr\x27, \x27cs-pt\x27, \x27cs-nl\x27, \x27cs-london\x27]"}
+            /^dnscrypt_servers[[:space:]]*=/ {$0 = "dnscrypt_servers = true"}
+            /^doh_servers[[:space:]]*=/ {$0 = "doh_servers = false"}
+            /^odoh_servers[[:space:]]*=/ {$0 = "odoh_servers = false"}
+
+            /^\[sources\]$/ {
+            if (relays == "")
+              relays = "\x27anon-relay-ams\x27, \x27anon-relay-par\x27, \x27anon-cs-md\x27, \x27anon-cs-fi\x27, \x27anon-cs-nl\x27, \x27anon-cs-pt\x27, \x27anon-ibksturm\x27, \x27anon-kama\x27"
+
+            print "[anonymized_dns]"
+            print "skip_incompatible = true"
+            print "direct_cert_fallback = false"
+            print "routes = ["
+            print "  { server_name=\x27*\x27, via=[" relays "] }"
+            print "]\n"}
+            {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
-    doh-route=*)
-      mawk -v route="${ARG#*=}" '{sub(/server_name='\''[^'\'']+'\''/, "server_name='\''" route "'\''");print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
+    relay=*)
+      RELAYS=$(mawk -v relays="${ARG#*=}" 'BEGIN {
+        n = split(relays, fields, ",")
+        if (n == 0) exit 1
+
+        for (i = 1; i <= n; i++) {
+          if (fields[i] !~ /^[a-zA-Z0-9_-]+$/) exit 1
+          printf "%s\x27%s\x27", (i > 1 ? ", " : ""), fields[i]
+        }
+      }') || { printf "Invalid relay list: %s\n" "${ARG#*=}" >&2; exit 1; }
+
+      mawk -v relays="$RELAYS" \
+        '/server_name=/ {sub(/via=\[[^]]*\]/, "via=[" relays "]")}
+         {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
+      ;;
+    *)
+        printf "Unknown parameter: %s\n" "$_ARG" >&2
+        exit 1
       ;;
   esac
 done
-
-touch /run/conf/forwarding-rules.txt
 
 [ "${LEVEL:-2}" -gt 6 ] && exec >/dev/null 2>&1
 exec dnscrypt-proxy -config /run/conf/dnscrypt-proxy.toml
