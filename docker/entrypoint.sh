@@ -11,6 +11,17 @@ for _ARG in "$@"; do
   esac
 
   case "$ARG" in
+    server=*)
+      RULE=$(mawk -F/ -v rule="${ARG#*=}" 'BEGIN {
+        if (split(rule, fields, "/") != 3 ||
+          fields[1] != "" ||
+          fields[2] == "" ||
+          fields[3] == "") exit 1
+        print fields[2], fields[3]
+      }') || { printf "Invalid forwarding rule: %s\n" "${ARG#*=}" >&2; exit 1; }
+
+      printf "%s\n" "$RULE" >>/run/conf/forwarding-rules.txt
+      ;;
     doh-server=*)
       mawk -v doh="${ARG#*=}" \
            '/server_names =/{print "server_names = [\x27" doh "\x27]";next}
@@ -45,9 +56,6 @@ for _ARG in "$@"; do
            '/^cache_size[[:space:]]*=/{ $0 = "cache_size = " size }
             {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
-    server=*)
-      echo $ARG >>/run/conf/dnsmasq.conf
-      ;;
     anonymized)
       mawk '/^\[sources\]/{print "[anonymized_dns]";print "routes = [";print "  { server_name='\''*'\'', via=['\''anon-relay-ams'\'', '\''anon-relay-par'\'', '\''anon-cs-md'\'', '\''anon-cs-fi'\'', '\''anon-cs-nl'\'', '\''anon-cs-pt'\'', '\''anon-ibksturm'\'', '\''anon-kama'\''] }";print "]\n";print "[sources]";next}{ print }' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
@@ -56,6 +64,8 @@ for _ARG in "$@"; do
       ;;
   esac
 done
+
+touch /run/conf/forwarding-rules.txt
 
 [ "${LEVEL:-2}" -gt 6 ] && exec >/dev/null 2>&1
 exec dnscrypt-proxy -config /run/conf/dnscrypt-proxy.toml
