@@ -40,7 +40,7 @@ doh_servers = true
 cert_refresh_concurrency = 2
 cert_refresh_delay = 240
 
-## forwarding_rules = '/run/conf/forwarding-rules.txt'
+forwarding_rules = '/run/conf/forwarding-rules.txt'
 
 [sources]
   [sources.'public-resolvers']
