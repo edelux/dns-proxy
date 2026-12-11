@@ -1,20 +1,46 @@
-listen_addresses = ['127.0.0.1:5300']
 user_name = 'nobody'
-keepalive = 30
+listen_addresses = ['0.0.0.0:5300']
 
-server_names = ['cloudflare', 'odoh-cloudflare', 'wikimedia', 'nextdns', 'libredns', 'fdn', 'comss.one', 'bortzmeyer', 'scaleway-fr', 'anon-cs-berlin', 'anon-cs-ch', 'anon-cs-dc', 'anon-cs-fl']
+cache = true
+cache_size = 128
+cache_min_ttl = 0
+cache_max_ttl = 86400
+cache_neg_min_ttl = 0
+cache_neg_max_ttl = 60
+
+timeout = 5000
+keepalive = 30
+max_clients = 64
+
 lb_strategy = 'ph'
 lb_estimator = true
+server_names = ['cloudflare', 'wikimedia', 'nextdns', 'libredns', 'fdn', 'comss.one', 'bortzmeyer', 'scaleway-fr']
 
-log_level = 0
+log_level = 2
+use_syslog = false
 require_nolog = true
-require_nofilter = true
-ignore_system_dns = true
-
 require_dnssec = true
+require_nofilter = true
+
+ignore_system_dns = true
+bootstrap_resolvers = ['9.9.9.9:53', '8.8.8.8:53']
+netprobe_timeout = 60
+netprobe_address = '9.9.9.9:53'
+
+ipv4_servers = true
+ipv6_servers = false
+block_ipv6 = false
+block_unqualified = true
+block_undelegated = true
+
 dnscrypt_servers = true
-odoh_servers = true
+odoh_servers = false
 doh_servers = true
+
+cert_refresh_concurrency = 2
+cert_refresh_delay = 240
+
+forwarding_rules = '/run/conf/forwarding-rules.txt'
 
 [sources]
   [sources.'public-resolvers']
@@ -28,5 +54,4 @@ doh_servers = true
     minisign_key = 'RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3'
     refresh_delay = 73
     urls = ['https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md',
-      'https://raw.githubusercontent.com/DNSCrypt/dnscrypt-resolvers/master/v3/relays.md',
       'https://download.dnscrypt.info/resolvers-list/v3/relays.md']
