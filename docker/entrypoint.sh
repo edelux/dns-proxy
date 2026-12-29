@@ -139,7 +139,6 @@ for _ARG in "$@"; do
             {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml || exit 1
       ;;
 
-
     *)
         printf "Unknown parameter: %s\n" "$_ARG" >&2
         exit 1
