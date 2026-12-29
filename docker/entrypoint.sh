@@ -1,6 +1,8 @@
 #!/bin/sh
 
 mkdir -p /run/conf
+:>/run/conf/allowed-names.txt
+:>/run/conf/blocked-names.txt
 :>/run/conf/forwarding-rules.txt
 cp /etc/dnscrypt-proxy/dnscrypt-proxy.toml /run/conf
 
@@ -91,10 +93,61 @@ for _ARG in "$@"; do
         '/server_name=/ {sub(/via=\[[^]]*\]/, "via=[" relays "]")}
          {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
+
+    block=*|allow=*)
+      # Add domain filtering rules
+      RULE="${ARG#*=}"
+
+      case "$RULE" in
+        ""|*[[:space:][:cntrl:]]*|\#*|\;*)
+          printf "Invalid filtering rule: %s\n" "$RULE" >&2
+          exit 1
+        ;;
+      esac
+
+      case "$ARG" in
+        block=*) FILE=blocked-names.txt ;;
+        allow=*) FILE=allowed-names.txt ;;
+      esac
+
+      printf "%s\n" "$RULE" >>"/run/conf/$FILE" || exit 1
+      ;;
+
+    blocklist=*|allowlist=*)
+      # Import external filtering lists
+      LIST="${ARG#*=}"
+
+      if [ ! -f "$LIST" ] || [ ! -r "$LIST" ]; then
+        printf "Invalid or unreadable filtering list: %s\n" "$LIST" >&2
+        exit 1
+      fi
+
+      case "$ARG" in
+        blocklist=*) FILE=blocked-names.txt ;;
+        allowlist=*) FILE=allowed-names.txt ;;
+      esac
+
+      cat <"$LIST">>"/run/conf/$FILE" || exit 1
+      printf "\n" >>"/run/conf/$FILE" || exit 1
+      ;;
+
+    block-ttl=*)
+      # Set rejected response TTL
+      TTL=$(mawk -v ttl="${ARG#*=}" 'BEGIN {
+        if (ttl !~ /^[0-9]+$/ || ttl > 2147483647) exit 1
+           printf "%.0f\n", ttl + 0
+      }') || { printf "Invalid block TTL: %s\n" "${ARG#*=}" >&2; exit 1; }
+
+      mawk -v ttl="$TTL" \
+           '/^reject_ttl[[:space:]]*=/{ $0 = "reject_ttl = " ttl }
+            {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml || exit 1
+      ;;
+
     *)
         printf "Unknown parameter: %s\n" "$_ARG" >&2
         exit 1
       ;;
+
   esac
 done
 
