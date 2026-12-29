@@ -1,6 +1,7 @@
 #!/bin/sh
 
 mkdir -p /run/conf
+:>/run/conf/cloaking-rules.txt
 :>/run/conf/forwarding-rules.txt
 cp /etc/dnscrypt-proxy/dnscrypt-proxy.toml /run/conf
 
@@ -91,6 +92,54 @@ for _ARG in "$@"; do
         '/server_name=/ {sub(/via=\[[^]]*\]/, "via=[" relays "]")}
          {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml
       ;;
+
+    host=*)
+      # Validate and append DNS cloaking rules.
+      RULE=$(mawk -F/ -v rule="${ARG#*=}" 'BEGIN {
+        if (split(rule, fields, "/") != 3 ||
+          fields[1] != "" ||
+          fields[2] == "" ||
+          fields[3] == "" ||
+          fields[2] ~ /[[:space:]#]/ ||
+          fields[3] ~ /[[:space:]#]/) exit 1
+        print fields[2], fields[3]
+      }') || { printf "Invalid cloaking rule: %s\n" "${ARG#*=}" >&2; exit 1; }
+
+      printf "%s\n" "$RULE" >>/run/conf/cloaking-rules.txt || exit 1
+      ;;
+
+    hosts-file=*)
+      # Validate and import DNS cloaking rules from a file.
+      HOSTS_FILE="${ARG#*=}"
+
+      if [ ! -f "$HOSTS_FILE" ] || [ ! -r "$HOSTS_FILE" ]; then
+        printf "Invalid or unreadable hosts file: %s\n" "$HOSTS_FILE" >&2
+        exit 1
+      fi
+
+      mawk '{print}' <"$HOSTS_FILE" >>/run/conf/cloaking-rules.txt || exit 1
+      ;;
+
+    host-ttl=*)
+      # Set the TTL for cloaked DNS responses.
+      TTL=$(mawk -v ttl="${ARG#*=}" 'BEGIN {
+        if (ttl !~ /^[0-9]+$/ ||
+            ttl + 0 > 2147483647) exit 1
+        printf "%.0f", ttl + 0
+      }') || { printf "Invalid host TTL: %s\n" "${ARG#*=}" >&2; exit 1; }
+
+      mawk -v ttl="$TTL" \
+           '/^cloak_ttl[[:space:]]*=/{ $0 = "cloak_ttl = " ttl }
+           {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml || exit 1
+      ;;
+
+    host-ptr)
+      # Enable reverse DNS resolution for cloaked records.
+      mawk '/^cloak_ptr[[:space:]]*=/{print "cloak_ptr = true";next}
+            {print}' /run/conf/dnscrypt-proxy.toml >/run/conf/.tmp && mv /run/conf/.tmp /run/conf/dnscrypt-proxy.toml || exit 1
+      ;;
+
+
     *)
         printf "Unknown parameter: %s\n" "$_ARG" >&2
         exit 1
