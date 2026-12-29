@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #----------------------------------------------------------------------------------------------------
-FROM debian AS base
+FROM ubuntu AS base
 
 ENV  DEBIAN_FRONTEND=noninteractive
 ENV  DEBCONF_NOWARNINGS=no
@@ -75,7 +75,7 @@ RUN  chroot /scratch /bin/sh -ec ' \
      test -d /var/log/dnscrypt-proxy && \
      rm -rf /tmp/test'
 
-# Specific tests for Debian
+# Specific tests for Ubuntu
 RUN  chroot /scratch /bin/sh -ec ' \
      test -s /var/lib/dpkg/status'
 #----------------------------------------------------------------------------------------------------
