@@ -1,0 +1,111 @@
+# syntax=docker/dockerfile:1
+#----------------------------------------------------------------------------------------------------
+FROM debian AS base
+
+ENV  DEBIAN_FRONTEND=noninteractive
+ENV  DEBCONF_NOWARNINGS=no
+
+WORKDIR /tmp
+
+RUN  apt update && apt -y upgrade && \
+     apt install -y --no-install-recommends ca-certificates && \
+     mkdir -p /scratch \
+              /scratch/run \
+              /scratch/tmp \
+              /scratch/var/lib/dpkg \
+              /scratch/etc/ssl/certs \
+              /scratch/var/lib/dns-proxy \
+              /scratch/var/log/dnscrypt-proxy \
+              /scratch/var/cache/dnscrypt-proxy && \
+     apt download libc6 busybox-static mawk base-files netbase \
+                  ca-certificates dnscrypt-proxy && \
+     for package in /tmp/*.deb; do \
+         dpkg -x "$package" /scratch || exit 1; \
+     done && \
+     BUSYBOX=$(find /scratch -type f -name busybox -print -quit) && \
+     test -n "$BUSYBOX" && \
+     mkdir -p /scratch/bin && \
+     chroot /scratch "${BUSYBOX#/scratch}" --install -s /bin && \
+     ln -sf "${BUSYBOX#/scratch}" /scratch/bin/sh && \
+     for package in /tmp/*.deb; do \
+         dpkg-deb -f "$package" | \
+              awk '/^Package:/{print;print "Status: install ok installed";next}{print}'; \
+         printf '\n'; \
+     done >/scratch/var/lib/dpkg/status && \
+     for package in /tmp/*.deb; do \
+         dpkg-deb -f "$package" Package Version | \
+             awk '/^Package:/{package=$2}/^Version:/{print package","$2}'; \
+     done | LC_ALL=C sort >/scratch/var/lib/dns-proxy/packages.csv && \
+     test -s /scratch/var/lib/dns-proxy/packages.csv && \
+     update-ca-certificates && \
+     cp /etc/passwd /etc/group /scratch/etc/ && \
+     cp /etc/ca-certificates.conf /scratch/etc/ && \
+     cp /etc/ssl/certs/ca-certificates.crt /scratch/etc/ssl/certs/ && \
+     printf "%s\n" '/bin/sh' '/bin/ash' >/scratch/etc/shells && \
+     chroot /scratch chown nobody:nogroup \
+            /var/cache/dnscrypt-proxy \
+            /var/log/dnscrypt-proxy && \
+     chmod 1777 /scratch/tmp && \
+     rm -fr /scratch/usr/share/doc \
+            /scratch/usr/share/man \
+            /scratch/usr/share/locale \
+            /scratch/usr/share/info
+
+## test
+RUN  chroot /scratch /bin/sh -ec ' \
+     dnscrypt-proxy -version && \
+     busybox | head -n 1 && \
+     mawk -W version && \
+     mkdir -p /tmp/test && \
+     printf "%s\n" "dns-proxy" >/tmp/test/source && \
+     cp /tmp/test/source /tmp/test/copy && \
+     mv /tmp/test/copy /tmp/test/target && \
+     ln -s /tmp/test/target /tmp/test/link && \
+     test "$(cat /tmp/test/link)" = "dns-proxy" && \
+     test -s /etc/passwd && \
+     test -s /etc/group && \
+     test -s /etc/ssl/certs/ca-certificates.crt && \
+     test -s /var/lib/dns-proxy/packages.csv && \
+     id nobody && \
+     test "$(id -u nobody)" = "65534" && \
+     test -x /bin/sh && \
+     test -d /run && \
+     test -d /tmp && \
+     test -d /var/cache/dnscrypt-proxy && \
+     test -d /var/log/dnscrypt-proxy && \
+     rm -rf /tmp/test'
+
+# Specific tests for Debian
+RUN  chroot /scratch /bin/sh -ec ' \
+     test -s /var/lib/dpkg/status'
+#----------------------------------------------------------------------------------------------------
+FROM scratch
+COPY --from=base /scratch /
+COPY --chmod=644 dnscrypt-proxy.toml /etc/dnscrypt-proxy/dnscrypt-proxy.toml
+COPY entrypoint.sh /
+
+ARG TARGETPLATFORM
+ARG BUILD_VERSION
+ARG TARGETARCH
+ARG BUILD_DATE
+ARG GIT_COMMIT
+
+LABEL org.opencontainers.image.title="Lightweight DNS proxy with DNSCrypt" \
+      org.opencontainers.image.description="A minimal DNS proxy container for secure DNS resolution." \
+      org.opencontainers.image.architecture="${TARGETARCH}" \
+      org.opencontainers.image.platform="${TARGETPLATFORM}" \
+      org.opencontainers.image.authors="Ernie D'lux (edelux) EDH" \
+      org.opencontainers.image.vendor="edelux" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${BUILD_VERSION}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.source="https://github.com/edelux/dns-proxy" \
+      org.opencontainers.image.url="https://github.com/edelux/dns-proxy" \
+      org.opencontainers.image.documentation="https://github.com/edelux/dns-proxy#readme"
+
+EXPOSE 5300/udp 5300/tcp
+ENTRYPOINT ["sh", "/entrypoint.sh"]
+CMD []
+#----------------------------------------------------------------------------------------------------
+# vim: set filetype=dockerfile tabstop=4 shiftwidth=4 expandtab
