@@ -42,6 +42,10 @@ cert_refresh_delay = 240
 
 forwarding_rules = '/run/conf/forwarding-rules.txt'
 
+cloaking_rules = '/run/conf/cloaking-rules.txt'
+cloak_ttl = 300
+cloak_ptr = false
+
 [sources]
   [sources.'public-resolvers']
     cache_file = '/var/cache/dnscrypt-proxy/public-resolvers.md'
