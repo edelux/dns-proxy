@@ -42,6 +42,16 @@ cert_refresh_delay = 240
 
 forwarding_rules = '/run/conf/forwarding-rules.txt'
 
+
+blocked_query_response = 'refused'
+reject_ttl = 60
+
+[blocked_names]
+  blocked_names_file = '/run/conf/blocked-names.txt'
+
+[allowed_names]
+  allowed_names_file = '/run/conf/allowed-names.txt'
+
 [sources]
   [sources.'public-resolvers']
     cache_file = '/var/cache/dnscrypt-proxy/public-resolvers.md'
