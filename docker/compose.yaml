@@ -29,7 +29,7 @@ services:
       - /tmp:size=1m,mode=1777
       - /var/run:size=1m,mode=0755
       - /var/log/dnscrypt-proxy:size=6m,uid=65534,gid=65534,mode=0750
-      - /var/cache/dnscrypt-proxy:size=8m,uid=65534,gid=65534,mode=0750
+      - /var/cache/dnscrypt-proxy:size=8m,rw,noexec,nosuid,nodev,uid=65534,gid=65534,mode=0700
 
     networks:
       - dns-proxy
