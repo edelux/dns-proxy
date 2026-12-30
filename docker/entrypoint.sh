@@ -4,10 +4,6 @@ mkdir -p /run/conf
 :>/run/conf/forwarding-rules.txt
 cp /etc/dnscrypt-proxy/dnscrypt-proxy.toml /run/conf
 
-# Initialize runtime directories
-mkdir -p /run/conf /run/cache
-chown 65534:65534 /run/cache
-
 for _ARG in "$@"; do
   case "$_ARG" in
     --*) ARG="${_ARG#--}" ;;
