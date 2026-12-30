@@ -2,47 +2,95 @@
 #----------------------------------------------------------------------------------------------------
 FROM alpine AS base
 
-RUN  mkdir /scratch && apk add dnscrypt-proxy dnsmasq ca-certificates && \
-     tar cvf - /run /tmp /var/tmp /var/cache/dnscrypt-proxy /var/log/dnscrypt-proxy | (cd /scratch; tar xvfp -) && \
-     apk fetch --no-cache --output /tmp alpine-baselayout-data alpine-release musl libffi zlib libcrypto3 \
-     libssl3 ssl_client ca-certificates ca-certificates-bundle dnscrypt-proxy dnsmasq && \
-     apk fetch --no-cache --output /tmp busybox busybox-binsh mawk ca-certificates && \
-     ls /tmp/*.apk|xargs -n1 -I{} tar -xzvf {} -C /scratch && rm /scratch/.[SPp]* && \
-     chown nobody /scratch/var/cache/dnscrypt-proxy
+WORKDIR /tmp
 
+RUN  apk upgrade --no-cache && \
+     mkdir -p /scratch \
+              /scratch/run \
+              /scratch/tmp \
+              /scratch/var/lib/dns-proxy \
+              /scratch/var/log/dnscrypt-proxy \
+              /scratch/var/cache/dnscrypt-proxy \
+              /scratch/etc/apk/keys && \
+     cp /etc/apk/repositories /scratch/etc/apk/ && \
+     cp /etc/apk/keys/* /scratch/etc/apk/keys/ && \
+     apk --root /scratch --initdb --no-cache add \
+         busybox busybox-binsh mawk \
+         alpine-baselayout alpine-release \
+         ca-certificates dnscrypt-proxy && \
+     chroot /scratch update-ca-certificates && \
+     chroot /scratch chown nobody:nobody \
+         /var/cache/dnscrypt-proxy \
+         /var/log/dnscrypt-proxy && \
+     chmod 1777 /scratch/tmp && \
+     printf "%s\n" '/bin/sh' '/bin/ash' >/scratch/etc/shells && \
+     PKGDB=/scratch/lib/apk/db/installed && \
+     if [ ! -f "$PKGDB" ]; then PKGDB=/scratch/var/lib/apk/db/installed; fi && \
+     test -s "$PKGDB" && \
+     awk '/^P:/{package=substr($0,3)} \
+          /^V:/{print package "," substr($0,3)}' "$PKGDB" \
+          |LC_ALL=C sort >/scratch/var/lib/dns-proxy/packages.csv && \
+     test -s /scratch/var/lib/dns-proxy/packages.csv && \
+     rm -fr /scratch/usr/share/doc \
+         /scratch/usr/share/man \
+         /scratch/usr/share/locale \
+         /scratch/usr/share/info \
+         /scratch/var/cache/apk/*
+
+## test
+RUN  chroot /scratch /bin/sh -ec ' \
+     dnscrypt-proxy -version && \
+     busybox | head -n 1 && \
+     mawk -W version && \
+     mkdir -p /tmp/test && \
+     printf "%s\n" "dns-proxy" >/tmp/test/source && \
+     cp /tmp/test/source /tmp/test/copy && \
+     mv /tmp/test/copy /tmp/test/target && \
+     ln -s /tmp/test/target /tmp/test/link && \
+     test "$(cat /tmp/test/link)" = "dns-proxy" && \
+     test -s /etc/passwd && \
+     test -s /etc/group && \
+     test -s /etc/ssl/certs/ca-certificates.crt && \
+     test -s /var/lib/dns-proxy/packages.csv && \
+     id nobody && \
+     test "$(id -u nobody)" = "65534" && \
+     test -x /bin/sh && \
+     test -d /run && \
+     test -d /tmp && \
+     test -d /var/cache/dnscrypt-proxy && \
+     test -d /var/log/dnscrypt-proxy && \
+     rm -rf /tmp/test'
+
+# Specific tests for Alpine
+RUN  test -s /scratch/lib/apk/db/installed || \
+     test -s /scratch/var/lib/apk/db/installed
 #----------------------------------------------------------------------------------------------------
 FROM scratch
 COPY --from=base /scratch /
+COPY --chmod=644 dnscrypt-proxy.toml /etc/dnscrypt-proxy/dnscrypt-proxy.toml
 COPY entrypoint.sh /
-COPY dnscrypt-proxy.toml /etc/dnscrypt-proxy/dnscrypt-proxy.toml
-COPY dnsmasq.conf /etc/dnsmasq.conf
 
-ARG BUILD_TARGETARCH
-ARG BUILD_SIGNATURE
+ARG TARGETPLATFORM
 ARG BUILD_VERSION
+ARG TARGETARCH
 ARG BUILD_DATE
 ARG GIT_COMMIT
 
-LABEL org.opencontainers.image.title="Lightweight DNS proxy with dnsmasq and DNSCrypt" \
-     org.opencontainers.image.authors="Ernie D'lux (edelux) EDH" \
-      org.opencontainers.image.description="A minimal Alpine-based container that runs dnsmasq with DNSCrypt-proxy as a local resolver for secure DNS queries over HTTPS (DoH)." \
-     org.opencontainers.image.architecture="${BUILD_TARGETARCH:-unknown}" \
-     org.opencontainers.image.supported.architectures="amd64,arm64,ppc64le,s390x,mips64le,riscv64,arm32v6,arm32v7,arm64v8,arm32v5,i386" \
-     org.opencontainers.image.platform="linux/${BUILD_TARGETARCH:-unknown}" \
-     org.opencontainers.image.source="https://github.com/edelux/dns-proxy" \
-     org.opencontainers.image.url="https://github.com/edelux/dns-proxy" \
-     org.opencontainers.image.version="${BUILD_VERSION:-0.0.8}" \
-     org.opencontainers.image.licenses="MIT" \
-     org.opencontainers.image.created=$BUILD_DATE \
-     org.opencontainers.image.documentation="https://github.com/edelux/dns-proxy#readme" \
-     org.opencontainers.image.vendor="edelux"
+LABEL org.opencontainers.image.title="Lightweight DNS proxy with DNSCrypt" \
+      org.opencontainers.image.description="A minimal DNS proxy container for secure DNS resolution." \
+      org.opencontainers.image.platform="${TARGETOS}/${TARGETARCH}" \
+      org.opencontainers.image.architecture="${TARGETARCH}" \
+      org.opencontainers.image.authors="Ernie D'lux (edelux) EDH" \
+      org.opencontainers.image.vendor="edelux" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${BUILD_VERSION}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.source="https://github.com/edelux/dns-proxy" \
+      org.opencontainers.image.url="https://github.com/edelux/dns-proxy" \
+      org.opencontainers.image.documentation="https://github.com/edelux/dns-proxy#readme"
 
-RUN  /bin/busybox --install -s && \
-     ln -sf /usr/bin/mawk /usr/bin/awk && \
-     ln -sf /usr/bin/mawk /usr/bin/nawk && \
-     chmod 644 /etc/dnsmasq.conf /etc/dnscrypt-proxy/dnscrypt-proxy.toml && \
-     update-ca-trust extract || update-ca-certificates || true
-
+EXPOSE 5300/udp 5300/tcp
 ENTRYPOINT ["sh", "/entrypoint.sh"]
 CMD []
 #----------------------------------------------------------------------------------------------------
