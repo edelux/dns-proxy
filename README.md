@@ -1,5 +1,5 @@
 # dns-proxy
-A secure, minimal DNS resolver container with DNS-over-HTTPS (DoH), DNSCrypt v2, Anonymized DNSCrypt, caching, and split DNS — ideal for cloud and local infrastructure.
+A secure, minimal DNS resolver container with DNS-over-HTTPS (DoH), DNSCrypt v2, Anonymized DNSCrypt, caching, split DNS, DNS cloaking, and DNS filtering — ideal for cloud and local infrastructure.
 
 ## 🐧 About
 `edelux/dns-proxy` is a lightweight container built from [Debian Stable](https://www.debian.org/releases/stable/) and designed for secure, low-footprint DNS resolution.
@@ -15,6 +15,8 @@ This image uses [`dnscrypt-proxy`](https://github.com/DNSCrypt/dnscrypt-proxy) a
 * **DNS-over-HTTPS (DoH)** and **DNSCrypt v2** encrypted upstreams by default.
 * **Anonymized DNSCrypt** with configurable relays and a dedicated resolver list.
 * **Native DNS caching and split DNS**.
+* **DNS cloaking** with custom hostname mappings, configurable TTL, and optional reverse DNS resolution.
+* **DNS filtering** with configurable domain blocklists and allowlists for local DNS policy enforcement.
 * **Unprivileged DNS service** running as nobody after initialization.
 * **Minimal scratch runtime** built from selected Debian packages extracted with `dpkg -x`.
 * **Package inventory** in `/var/lib/dpkg/list.txt` and `/var/lib/dpkg/status`, including `ca-certificates` for update tracking and vulnerability assessment.
@@ -230,6 +232,15 @@ Configuration is handled at runtime using command-line flags:
 | `--anonymized` | Select the dedicated DNSCrypt resolver list, disable DoH and ODoH, and configure anonymized routes. |
 | `--relay=NAME[,NAME...]` | Override the default anonymized relay list. Does not activate anonymization on its own. |
 | `--loglevel=LEVEL` | Set logging verbosity (default: NOTICE). Accepts numeric levels and case-insensitive names. |
+| `--host=/domain/IP` | Define a custom DNS mapping for a hostname. Supports IPv4 and IPv6 addresses. Repeat for additional mappings. |
+| `--hosts-file=PATH` | Load DNS cloaking rules from a file accessible inside the container. |
+| `--host-ttl=N` | Set the TTL for cloaked DNS responses in seconds (default: 300). |
+| `--host-ptr` | Enable reverse DNS (PTR) responses for cloaked IP addresses. Disabled by default. |
+| `--block=PATTERN` | Block DNS queries matching the specified domain pattern. Repeat for additional rules. |
+| `--allow=PATTERN` | Allow DNS queries matching the specified domain pattern. Repeat for additional rules. |
+| `--blocklist=PATH` | Load domain blocking rules from a file accessible inside the container. |
+| `--allowlist=PATH` | Load domain allowing rules from a file accessible inside the container. |
+| `--block-ttl=N` | Set the TTL for rejected DNS responses in seconds (default: 60). |
 
 ### Split DNS
 
@@ -243,6 +254,197 @@ docker run --rm --name dns-proxy \
 ```
 
 `default` is a domain suffix, not a catch-all upstream. Rules are generated in `/run/conf/forwarding-rules.txt` at startup. Forwarded queries use traditional DNS. The base TOML must enable `forwarding_rules` for these rules to take effect.
+
+### DNS Cloaking
+
+DNS cloaking allows the DNS proxy to return custom DNS responses for specific hostnames without relying on external DNS resolvers. It provides centralized hostname mappings, similar to a local hosts file, but accessible to all clients using the DNS proxy.
+
+This feature is particularly useful for private infrastructure, development environments, internal services, and custom service discovery.
+
+#### Inline hostname mappings
+
+```zsh
+docker run --rm --name dns-proxy \
+  -p 127.0.0.1:53:5300/udp -p 127.0.0.1:53:5300/tcp \
+  edelux/dns-proxy \
+  --host=/argocd.internal/10.10.10.10 \
+  --host=/grafana.internal/10.10.10.20 \
+  --host=/registry.internal/10.10.10.30 \
+  --host=/registry.internal/fd00::30 \
+  --host-ttl=300 \
+  --host-ptr
+```
+
+This configuration provides:
+
+* Custom IPv4 (A) and IPv6 (AAAA) DNS responses.
+* A configurable response TTL of 300 seconds.
+* Reverse DNS (PTR) resolution for configured IP addresses.
+* Local resolution without forwarding matching queries to upstream DNS resolvers.
+
+TTL values must be integers between 0 and 2147483647 seconds.
+Malformed inline rules, invalid TTL values, and missing or unreadable rule files cause the container to exit during initialization.
+
+Rule files must follow the native dnscrypt-proxy cloaking syntax.
+
+#### File-based hostname mappings
+
+For larger environments, hostname mappings can be maintained in an external file.
+
+Create a `cloaking-rules.txt` file:
+
+```text
+argocd.internal    10.10.10.10
+grafana.internal   10.10.10.20
+registry.internal  10.10.10.30
+registry.internal  fd00::30
+```
+
+Mount the file into the container and reference it using `--hosts-file`:
+
+```zsh
+docker run --rm --name dns-proxy \
+  -p 127.0.0.1:53:5300/udp -p 127.0.0.1:53:5300/tcp \
+  -v "$PWD/cloaking-rules.txt:/etc/dns-proxy/cloaking-rules.txt:ro" \
+  edelux/dns-proxy \
+  --hosts-file=/etc/dns-proxy/cloaking-rules.txt \
+  --host-ttl=300 \
+  --host-ptr
+```
+
+Inline hostname mappings and file-based rules can be combined.
+
+Cloaking rules are generated in `/run/conf/cloaking-rules.txt` at startup. The default TTL is 300 seconds, and reverse DNS resolution is disabled unless explicitly enabled.
+
+#### Verify DNS cloaking
+
+```zsh
+# IPv4 resolution
+dig @127.0.0.1 argocd.internal A
+
+# IPv6 resolution
+dig @127.0.0.1 registry.internal AAAA
+
+# IPv4 reverse resolution
+dig @127.0.0.1 -x 10.10.10.10
+
+# IPv6 reverse resolution
+dig @127.0.0.1 -x fd00::30
+
+# DNS over TCP
+dig @127.0.0.1 argocd.internal A +tcp
+```
+
+**Security considerations:** DNS cloaking intentionally overrides normal DNS resolution. Use trusted hostname mappings and restrict write access to external rule files. Cloaking does not replace TLS certificate validation, authentication, or network access controls.
+
+### DNS Filtering
+
+DNS filtering provides local DNS policy enforcement through configurable domain blocking and allowing rules.
+
+It can be used to restrict access to unwanted domains, reduce advertising and tracking, mitigate exposure to known malicious domains, and enforce DNS policies across personal and enterprise infrastructure.
+
+Filtering is performed locally by dnscrypt-proxy and does not depend on filtering policies provided by upstream DNS resolvers.
+
+#### Inline filtering rules
+
+```zsh
+docker run --rm --name dns-proxy \
+  -p 127.0.0.1:53:5300/udp -p 127.0.0.1:53:5300/tcp \
+  edelux/dns-proxy \
+  --block=example.com \
+  --block=example.net \
+  --block=example.org \
+  --allow=example.org \
+  --block-ttl=60
+```
+
+This configuration provides:
+
+* Local blocking of explicitly configured domain patterns.
+* Explicit domain allowing rules.
+* A configurable rejection TTL of 60 seconds.
+* DNS rejection responses using the REFUSED status.
+
+TTL values must be integers between 0 and 2147483647 seconds.
+Empty inline rules, rules containing whitespace or control characters, invalid TTL values, and missing or unreadable list files cause the container to exit during initialization.
+
+#### File-based filtering rules
+
+For centralized DNS policies or larger rule sets, blocking and allowing rules can be maintained in external files.
+
+Create a `blocked-names.txt` file:
+
+```text
+# Blocked domains
+example.com
+example.net
+example.org
+*.tracking.example.org
+```
+
+Create an `allowed-names.txt` file:
+
+```text
+# Exceptions to blocking rules
+example.org
+```
+
+Mount both files into the container:
+
+```zsh
+docker run --rm --name dns-proxy \
+  -p 127.0.0.1:53:5300/udp -p 127.0.0.1:53:5300/tcp \
+  -v "$PWD/blocked-names.txt:/etc/dns-proxy/blocked-names.txt:ro" \
+  -v "$PWD/allowed-names.txt:/etc/dns-proxy/allowed-names.txt:ro" \
+  edelux/dns-proxy \
+  --blocklist=/etc/dns-proxy/blocked-names.txt \
+  --allowlist=/etc/dns-proxy/allowed-names.txt \
+  --block-ttl=60
+```
+
+Inline filtering rules and file-based rules can be combined. Rule files use the native dnscrypt-proxy domain pattern syntax.
+
+Allowing rules take precedence over matching blocking rules, allowing administrators to define exceptions to broader blocking policies.
+
+Filtering rules are generated at startup in:
+
+* `/run/conf/blocked-names.txt`
+* `/run/conf/allowed-names.txt`
+
+The default rejection TTL is 60 seconds.
+
+#### Verify DNS filtering
+
+```zsh
+# Blocked domain
+dig @127.0.0.1 example.com A
+
+# Allowed domain
+dig @127.0.0.1 example.org A
+
+# Regular upstream resolution
+dig @127.0.0.1 github.com A
+
+# Filtering over TCP
+dig @127.0.0.1 example.com A +tcp
+```
+
+Blocked queries return a DNS response with the REFUSED status. Compatible versions may also include Extended DNS Error (EDE) code 17, indicating that the query was filtered.
+
+Example response:
+
+```text
+status: REFUSED
+EDE: 17 (Filtered)
+```
+
+#### Security considerations
+
+DNS filtering provides an additional layer of security and policy enforcement, but it is not a replacement for firewalls, endpoint protection, secure web gateways, or network segmentation.
+
+Applications using independent DNS resolvers, encrypted DNS, or direct IP connections may bypass local DNS filtering policies.
+
+Use trusted rule sources, review allowlist exceptions, and consider memory consumption when deploying large filtering lists in resource-constrained environments.
 
 ### Anonymized DNSCrypt
 
@@ -320,6 +522,19 @@ cert_refresh_delay = 240
 
 forwarding_rules = '/run/conf/forwarding-rules.txt'
 
+cloaking_rules = '/run/conf/cloaking-rules.txt'
+cloak_ttl = 300
+cloak_ptr = false
+
+blocked_query_response = 'refused'
+reject_ttl = 60
+
+[blocked_names]
+  blocked_names_file = '/run/conf/blocked-names.txt'
+
+[allowed_names]
+  allowed_names_file = '/run/conf/allowed-names.txt'
+
 [sources]
   [sources.'public-resolvers']
     cache_file = '/var/cache/dnscrypt-proxy/public-resolvers.md'
@@ -368,6 +583,11 @@ docker run --rm --entrypoint dpkg-query edelux/dns-proxy -W ca-certificates
 * Internal DNS resolver for cloud environments (e.g. AWS, GCP)
 * Drop-in replacement for public resolvers in private infrastructure
 * Self-hosted DNS gateway for IoT, edge, or containerized environments
+* Centralized hostname mappings for private services and development environments.
+* Custom DNS resolution for internal cloud and Kubernetes infrastructure.
+* Local DNS filtering for advertising, tracking, and unwanted domains.
+* DNS-based security policy enforcement through configurable blocklists and allowlists.
+* Additional protection against known malicious domains using trusted filtering rules.
 
 ## 🔐 Security & Footprint
 * The DNS service drops privileges to the nobody user after initialization.
