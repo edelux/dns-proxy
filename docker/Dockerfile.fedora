@@ -2,55 +2,117 @@
 #----------------------------------------------------------------------------------------------------
 FROM fedora AS base
 
-#     dnf install -y cpio dnscrypt-proxy dnsmasq ca-certificates openssl mawk busybox && \
-RUN  dnf update -y && dnf install -y cpio busybox && mkdir -p /scratch && \
-     dnf download --resolve --destdir=/tmp dnsmasq dnscrypt-proxy ca-certificates openssl p11-kit-trust mawk busybox \
-     glibc dbus-libs iptables-libs jansson libedit libmnl libnetfilter_conntrack libnfnetlink libnftnl \
-     libidn2 nettle gmp systemd-libs nftables shadow-utils fedora-release filesystem libunistring \
-     libcap libgcc ncurses-libs findutils libselinux pcre2 && cd /scratch && \
-     for R in /tmp/*.rpm; do rpm2cpio $R | cpio -idmv; done && \
-     ln -sf /bin/busybox /bin/sh && ln -sf /usr/bin /usr/sbin && printf /bin/sh >/scratch/etc/shells && \
-     rm -fr /scratch/etc/dnscrypt-proxy/*.txt /scratch/usr/share/doc \
-     /scratch/usr/share/man /scratch/usr/share/licenses /scratch/usr/share/locale && \
-     tar cvf - /bin/sh /usr/sbin /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/ethertypes /etc/protocols \
-         /etc/fedora-release /etc/redhat-release /etc/system-release /etc/system-release-cpe /etc/os-release \
-         /usr/lib/fedora-release /usr/lib/os-release /usr/lib/system-release-cpe \
-         /etc/pki/tls/ct_log_list.cnf /etc/pki/tls/openssl.cnf \
-         | (cd /scratch; tar xvfp -)
+WORKDIR /tmp
 
+RUN  dnf upgrade -y && \
+     dnf install -y --setopt=install_weak_deps=False \
+         dnf5-plugins ca-certificates p11-kit && \
+     mkdir -p /scratch \
+              /scratch/run \
+              /scratch/tmp \
+              /scratch/etc/ssl/certs \
+              /scratch/var/lib/dns-proxy \
+              /scratch/var/log/dnscrypt-proxy \
+              /scratch/var/cache/dnscrypt-proxy && \
+     ARCH=$(rpm --eval '%{_arch}') && \
+     dnf download \
+         glibc.${ARCH} busybox.${ARCH} mawk.${ARCH} \
+         filesystem.${ARCH} fedora-release-common.noarch fedora-release-identity-container.noarch \
+         dnscrypt-proxy.${ARCH} ca-certificates.noarch && \
+     rpmkeys --checksig /tmp/*.rpm && \
+     rpm --root /scratch --initdb && \
+     rpm --root /scratch \
+         --nodeps --noscripts --notriggers \
+         --nosignature -i /tmp/*.rpm && \
+     BUSYBOX=$(find /scratch -type f -name busybox -print -quit) && \
+     test -n "$BUSYBOX" && \
+     mkdir -p /scratch/usr/bin && \
+     chroot /scratch "${BUSYBOX#/scratch}" --install -s /usr/bin && \
+     ln -sf "${BUSYBOX#/scratch}" /scratch/usr/bin/sh && \
+     rpm --root /scratch -qa \
+         --qf '%{NAME},%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\n' \
+         | LC_ALL=C sort >/scratch/var/lib/dns-proxy/packages.csv && \
+     test -s /scratch/var/lib/dns-proxy/packages.csv && \
+     trust extract --overwrite \
+         --filter=ca-anchors \
+         --purpose=server-auth \
+         --format=pem-bundle \
+         /scratch/etc/ssl/certs/ca-certificates.crt && \
+     cp /etc/passwd /etc/group /scratch/etc/ && \
+     printf "%s\n" '/bin/sh' '/bin/ash' >/scratch/etc/shells && \
+     chroot /scratch chown nobody:nobody \
+         /var/cache/dnscrypt-proxy \
+         /var/log/dnscrypt-proxy && \
+     chmod 1777 /scratch/tmp && \
+     rm -fr /scratch/usr/share/doc \
+            /scratch/usr/share/man \
+            /scratch/usr/share/locale \
+            /scratch/usr/share/info \
+            /scratch/usr/share/pki/ca-trust-source
+
+## test
+RUN  chroot /scratch /bin/sh -ec ' \
+     dnscrypt-proxy -version && \
+     busybox | head -n 1 && \
+     mawk -W version && \
+     mkdir -p /tmp/test && \
+     printf "%s\n" "dns-proxy" >/tmp/test/source && \
+     cp /tmp/test/source /tmp/test/copy && \
+     mv /tmp/test/copy /tmp/test/target && \
+     ln -s /tmp/test/target /tmp/test/link && \
+     test "$(cat /tmp/test/link)" = "dns-proxy" && \
+     test -s /etc/passwd && \
+     test -s /etc/group && \
+     test -s /etc/os-release && \
+     test -s /etc/ssl/certs/ca-certificates.crt && \
+     test -s /var/lib/dns-proxy/packages.csv && \
+     id nobody && \
+     test -x /bin/sh && \
+     test -d /run && \
+     test -d /tmp && \
+     test -d /var/cache/dnscrypt-proxy && \
+     test -d /var/log/dnscrypt-proxy && \
+     rm -rf /tmp/test'
+
+# Specific tests for Fedora
+RUN  rpmdb --root /scratch --verifydb && \
+     rpm --root /scratch -qa \
+         --qf '%{NAME},%{VERSION}-%{RELEASE},%{ARCH}\n' \
+         | LC_ALL=C sort && \
+     test -s /scratch/usr/lib/sysimage/rpm/rpmdb.sqlite && \
+     chroot /scratch /bin/sh -ec ' \
+     . /etc/os-release && \
+     test "$ID" = "fedora"'
 #----------------------------------------------------------------------------------------------------
 FROM scratch
 COPY --from=base /scratch /
+COPY --chmod=644 dnscrypt-proxy.toml /etc/dnscrypt-proxy/dnscrypt-proxy.toml
 COPY entrypoint.sh /
-COPY dnscrypt-proxy.toml /etc/dnscrypt-proxy/dnscrypt-proxy.toml
-COPY dnsmasq.conf /etc/dnsmasq.conf
 
-ARG BUILD_TARGETARCH
-ARG BUILD_SIGNATURE
+ARG TARGETARCH
+ARG TARGETPLATFORM
 ARG BUILD_VERSION
 ARG BUILD_DATE
 ARG GIT_COMMIT
+ARG DISTRO_VERSION
 
-LABEL org.opencontainers.image.title="Lightweight DNS proxy with dnsmasq and DNSCrypt" \
+LABEL org.opencontainers.image.title="Lightweight DNS proxy with DNSCrypt" \
+      org.opencontainers.image.description="A minimal DNS proxy container for secure DNS resolution." \
       org.opencontainers.image.authors="Ernie D'lux (edelux) EDH" \
-      org.opencontainers.image.description="A minimal Alpine-based container that runs dnsmasq with DNSCrypt-proxy as a local resolver for secure DNS queries over HTTPS (DoH)." \
-      org.opencontainers.image.architecture="${BUILD_TARGETARCH:-unknown}" \
-      org.opencontainers.image.supported.architectures="amd64,arm64,ppc64le,s390x,mips64le,riscv64,arm32v6,arm32v7,arm64v8,arm32v5,i386" \
-      org.opencontainers.image.platform="linux/${BUILD_TARGETARCH:-unknown}" \
+      org.opencontainers.image.vendor="edelux" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${BUILD_VERSION}" \
+      org.opencontainers.image.created="${BUILD_DATE}" \
+      org.opencontainers.image.revision="${GIT_COMMIT}" \
+      org.opencontainers.image.architecture="${TARGETARCH}" \
+      org.opencontainers.image.platform="${TARGETPLATFORM}" \
       org.opencontainers.image.source="https://github.com/edelux/dns-proxy" \
       org.opencontainers.image.url="https://github.com/edelux/dns-proxy" \
-      org.opencontainers.image.version="${BUILD_VERSION:-0.0.8}" \
-      org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.created=$BUILD_DATE \
       org.opencontainers.image.documentation="https://github.com/edelux/dns-proxy#readme" \
-      org.opencontainers.image.vendor="edelux"
+      io.github.edelux.dns-proxy.distribution="fedora" \
+      io.github.edelux.dns-proxy.distribution.version="${DISTRO_VERSION}"
 
-RUN  /usr/bin/busybox --install -s && \
-     ln -sf /usr/bin/mawk /usr/bin/awk && \
-     ln -sf /usr/bin/mawk /usr/bin/nawk && \
-     chmod 644 /etc/dnsmasq.conf /etc/dnscrypt-proxy/dnscrypt-proxy.toml && \
-     update-ca-trust extract || update-ca-certificates || true
-
+EXPOSE 5300/udp 5300/tcp
 ENTRYPOINT ["sh", "/entrypoint.sh"]
 CMD []
 #----------------------------------------------------------------------------------------------------
