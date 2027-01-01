@@ -57,29 +57,13 @@ RUN  chroot /scratch /bin/sh -c ' \
        cat --version'
 #----------------------------------------------------------------------------------------------------
 FROM scratch
+
 COPY --from=base /scratch /
 COPY --chmod=644 dnscrypt-proxy.toml /etc/dnscrypt-proxy/dnscrypt-proxy.toml
 COPY entrypoint.sh /
 
-ARG TARGETPLATFORM
-ARG TARGETARCH
-ARG TARGETOS
-ARG BUILD_VERSION
-ARG BUILD_DATE
-ARG GIT_COMMIT
-
-LABEL org.opencontainers.image.supported.architectures="amd64,arm64,ppc64le,riscv64,s390x" \
-      org.opencontainers.image.documentation="https://github.com/edelux/dns-proxy#readme" \
-      org.opencontainers.image.title="Lightweight DNS proxy with DNSCrypt" \
-      org.opencontainers.image.url="https://github.com/edelux/dns-proxy" \
-      org.opencontainers.image.platform="${TARGETOS}/${TARGETARCH}" \
-      org.opencontainers.image.authors="Ernie D'lux (edelux) EDH" \
-      org.opencontainers.image.architecture="${TARGETARCH}" \
-      org.opencontainers.image.version="${BUILD_VERSION}" \
-      org.opencontainers.image.vendor="edelux" \
-      org.opencontainers.image.licenses="MIT"
-
 EXPOSE 5300/udp 5300/tcp
+
 ENTRYPOINT ["sh", "/entrypoint.sh"]
 CMD []
 #----------------------------------------------------------------------------------------------------
