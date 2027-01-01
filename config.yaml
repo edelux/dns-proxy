@@ -1,13 +1,30 @@
 ---
+schemaVersion: 1
+
 docker:
   latest: true
-  version: '{{VERSION}}'
+  version: '0.4.0'
+
   registry: docker.io
-  filepath: docker
-  filename: Dockerfile.debian
-  platforms: linux/amd64,linux/arm64,linux/riscv64,linux/ppc64le,linux/s390x
-  build_args:
-    - BUILD_TARGETARCH: {{TARGETARCH}}
-    - BUILD_VERSION: '{{VERSION}}'
-    - BUILD_DATE: {{DATE}}
+
+  path: docker
+  file: Dockerfile.debian
+
+  platforms:
+    - linux/amd64
+    - linux/arm64
+    - linux/riscv64
+    - linux/ppc64le
+    - linux/s390x
+
+  labels:
+    source: true
+    created: true
+    version: true
+    revision: true
+    vendor: edelux
+    title: Lightweight DNS Proxy
+    authors: Ernie D'lux (edelux) EDH
+    description: Local DNS resolver using DoH for privacy
+    licenses: MIT
 ...
