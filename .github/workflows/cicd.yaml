@@ -1,0 +1,19 @@
+---
+name: CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main, 'feat/**', 'feature/**', 'fix/**']
+
+permissions:
+  contents: read
+  pull-requests: read
+  id-token: write
+
+jobs:
+  ci:
+    uses: edelux/cicd-orchestrator/.github/workflows/continuous_integration.yaml@__ORCHESTRATOR_SHA__
+...
